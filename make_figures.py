@@ -19,11 +19,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 # Okabe-Ito colour-blind-safe palette
-C = {"reactive": "#D55E00", "predictive": "#0072B2", "hybrid": "#009E73"}
-MK = {"reactive": "o", "predictive": "s", "hybrid": "^"}
-LS = {"reactive": "--", "predictive": "-", "hybrid": "-."}
-LABEL = {"reactive": "Reactive HPA", "predictive": "Predictive (ours)",
-         "hybrid": "Hybrid (ours)"}
+C = {"reactive": "#D55E00", "static": "#CC79A7",
+     "predictive": "#0072B2", "hybrid": "#009E73"}
+MK = {"reactive": "o", "static": "D", "predictive": "s", "hybrid": "^"}
+LS = {"reactive": "--", "static": ":", "predictive": "-", "hybrid": "-."}
+LABEL = {"reactive": "Reactive HPA", "static": "P50 + fixed margin",
+         "predictive": "Predictive (ours)", "hybrid": "Hybrid (ours)"}
 
 plt.rcParams.update({
     "font.family": "serif",
@@ -45,8 +46,10 @@ def fig_pareto(results, figs, name="fig_pareto", xmax=12.0):
     agg = pd.read_csv(os.path.join(results, "aggregate.csv"))
     fig, ax = plt.subplots(figsize=(3.45, 2.7))
     ax.axvspan(0, 0.02, color="#000000", alpha=0.04, zorder=0)
-    for pol in ["reactive", "predictive", "hybrid"]:
+    for pol in ["reactive", "static", "predictive", "hybrid"]:
         sub = agg[agg.policy == pol].sort_values("over_mean")
+        if len(sub) == 0:
+            continue
         x = sub["slo_mean"].to_numpy() * 100
         y = sub["over_mean"].to_numpy() * 100
         xe = sub["slo_std"].to_numpy() * 100

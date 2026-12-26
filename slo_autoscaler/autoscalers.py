@@ -83,26 +83,32 @@ def predictive(forecast_q: np.ndarray, cap_per_replica: float,
     return simulate_capacity(desired, startup, scaledown_stab)
 
 
-def hybrid(forecast_q: np.ndarray, demand_obs: np.ndarray,
-           cap_per_replica: float, headroom: float, startup: int,
-           scaledown_stab: int, err_win: int = 10, sync_delay: int = 1):
+def hybrid(forecast_q: np.ndarray, forecast_p50: np.ndarray,
+           demand_obs: np.ndarray, cap_per_replica: float, headroom: float,
+           startup: int, scaledown_stab: int, err_win: int = 10,
+           sync_delay: int = 1, e_max_frac: float = 0.5):
     """Feed-forward + feedback hybrid controller (this paper).
 
-    Starts from the predictive decision, then adds a bounded feedback
-    correction driven by the recent *positive* forecast residual (sustained
-    under-prediction), so that unmodelled spikes are absorbed without giving up
-    the pre-scaling benefit on the predictable component.
+    Starts from the feed-forward tau-quantile decision ``forecast_q`` and adds a
+    *bounded* feedback correction driven by the recent positive residual of the
+    **median (P50)** forecast (sustained under-prediction of the median), so
+    that unmodelled bursts are absorbed without giving up the pre-scaling benefit
+    on the predictable component.
+
+    The correction is the mean positive residual ``max(0, d_s - d50_s)`` over the
+    window ``[t-sync_delay-err_win, t-sync_delay]`` (only outcomes already
+    observed), clipped to ``e_max = e_max_frac * d50_t`` so a prolonged regime
+    shift cannot drive runaway over-provisioning.
     """
     n = len(forecast_q)
-    # realised forecast error observed with sync_delay (we only know the error
-    # for intervals whose outcome has already happened)
     err = np.zeros(n)
-    resid = demand_obs - forecast_q
+    resid = demand_obs - forecast_p50               # residual of the P50 forecast
     for t in range(n):
         lo = max(0, t - sync_delay - err_win)
         hi = max(0, t - sync_delay)
         if hi > lo:
-            err[t] = max(0.0, np.mean(resid[lo:hi]))
+            e = max(0.0, np.mean(resid[lo:hi]))
+            err[t] = min(e, e_max_frac * forecast_p50[t])   # clip to e_max
     corrected = forecast_q + err
     desired = np.ceil(corrected / (headroom * cap_per_replica))
     desired = np.clip(desired, 1, None)

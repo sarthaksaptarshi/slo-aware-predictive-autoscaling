@@ -32,7 +32,10 @@ from slo_autoscaler.forecaster import (QuantileForecaster, pinball_loss, mase)
 # knob sweeps that trace each controller's frontier
 TAUS = [0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.93, 0.95, 0.97, 0.98, 0.99]
 HPA_TARGETS = [0.95, 0.90, 0.85, 0.80, 0.75, 0.70, 0.65, 0.60, 0.55, 0.50, 0.45]
+# point (P50) forecast + fixed fractional margin (static-margin baseline, M2)
+MARGINS = [0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.55, 0.70, 0.90, 1.10]
 SLO_TARGETS = [0.005, 0.01, 0.02]      # matched-SLO operating points
+POLICIES = ["reactive", "static", "predictive", "hybrid"]
 
 CFG = dict(
     cap_per_replica=1.0,   # capacity units served per replica at 100% util
@@ -47,6 +50,8 @@ def load_series(args):
     if args.source == "synth":
         return workload.synth_trace(days=args.days, seed=args.seed_base)
     nrows = args.max_rows if args.max_rows and args.max_rows > 0 else None
+    if args.source == "agg":
+        return workload.load_agg_series(args.trace)
     if args.source == "alibaba":
         return workload.load_alibaba(args.trace, nrows=nrows)
     if args.source == "google":
@@ -58,7 +63,7 @@ def load_series(args):
 
 def run_seed(seed, args):
     cap = CFG["cap_per_replica"]
-    hr = CFG["headroom"]
+    hr = getattr(args, "eta", None) or CFG["headroom"]
     up = CFG["startup"]
     stab = CFG["scaledown_stab"]
     sync = CFG["sync_delay"]
@@ -103,7 +108,11 @@ def run_seed(seed, args):
                                (np.abs(y_true) + np.abs(y_p50) + 1e-9))),
         "pinball_p50": pinball_loss(y_true, y_p50, 0.50),
         "pinball_p90": pinball_loss(y_true, y_p90, 0.90),
+        # normalized by mean demand so the loss is scale-free (minor review item)
+        "npinball_p50": pinball_loss(y_true, y_p50, 0.50) / (np.mean(y_true) + 1e-9),
+        "npinball_p90": pinball_loss(y_true, y_p90, 0.90) / (np.mean(y_true) + 1e-9),
         "cov90": float(np.mean(y_true <= y_p90)),
+        "mean_demand": float(np.mean(y_true)),
     }
 
     rows = []
@@ -115,6 +124,7 @@ def run_seed(seed, args):
         rows.append(dict(policy="reactive", knob=tgt, **m))
         traj[("reactive", tgt)] = ready[eval_sl]
     # predictive & hybrid frontiers
+    p50 = qpred[0.50]
     for tau in TAUS:
         fq = qpred[tau]
         ready_p = autoscalers.predictive(fq, cap, hr, up, stab)
@@ -122,11 +132,17 @@ def run_seed(seed, args):
         rows.append(dict(policy="predictive", knob=tau, **mp))
         traj[("predictive", tau)] = ready_p[eval_sl]
 
-        ready_h = autoscalers.hybrid(fq, demand, cap, hr, up, stab,
-                                     err_win=10, sync_delay=sync)
+        ready_h = autoscalers.hybrid(fq, p50, demand, cap, hr, up, stab,
+                                     err_win=10, sync_delay=sync, e_max_frac=0.5)
         mh = metrics.evaluate(d_eval, ready_h[eval_sl], cap, warmup=warm)
         rows.append(dict(policy="hybrid", knob=tau, **mh))
         traj[("hybrid", tau)] = ready_h[eval_sl]
+
+    # static-margin baseline: point (P50) forecast + swept fixed margin (M2)
+    for mgn in MARGINS:
+        ready_s = autoscalers.predictive(p50 * (1.0 + mgn), cap, hr, up, stab)
+        ms = metrics.evaluate(d_eval, ready_s[eval_sl], cap, warmup=warm)
+        rows.append(dict(policy="static", knob=mgn, **ms))
 
     return rows, acc, demand, qpred, eval_sl, traj, warm
 
@@ -134,7 +150,7 @@ def run_seed(seed, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="synth",
-                    choices=["synth", "alibaba", "google", "azure"])
+                    choices=["synth", "agg", "alibaba", "google", "azure"])
     ap.add_argument("--trace", default=None, help="path to raw trace file")
     ap.add_argument("--seeds", type=int, default=8)
     ap.add_argument("--seed-base", type=int, default=100)
@@ -153,6 +169,8 @@ def main():
                     help="quantile forecaster backend")
     ap.add_argument("--device", default="cpu", choices=["cpu", "cuda"],
                     help="xgb device (cuda = GPU)")
+    ap.add_argument("--eta", type=float, default=None,
+                    help="override predictive target utilisation (default 0.9)")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -212,12 +230,40 @@ def main():
     # relevant SLO-sensitive region (violation rate <= SLO_CAP).
     SLO_CAP = 0.05
     region = agg[agg.slo_mean <= SLO_CAP]
-    ref = (SLO_CAP, max(region["over_mean"].max(), 0.05) * 1.02)
+    o_ref = max(region["over_mean"].max(), 0.05) * 1.02
+    ref = (SLO_CAP, o_ref)
     hv = {}
-    for pol in ["reactive", "predictive", "hybrid"]:
+    for pol in POLICIES:
         sub = region[region.policy == pol]
         pts = list(zip(sub.slo_mean, sub.over_mean))
         hv[pol] = metrics.hypervolume(pts, ref) if len(pts) else 0.0
+
+    # ---- per-seed hypervolume + paired significance tests (M5) ----
+    from scipy import stats as _st
+    hv_by_seed = {p: [] for p in POLICIES}
+    for s in seeds:
+        sub_s = df[df.seed == s]
+        for pol in POLICIES:
+            d = (sub_s[(sub_s.policy == pol) & (sub_s.slo_violation_rate <= SLO_CAP)]
+                 .sort_values("overprov_frac"))
+            pts = list(zip(d.slo_violation_rate, d.overprov_frac))
+            hv_by_seed[pol].append(metrics.hypervolume(pts, ref) if len(pts) else 0.0)
+    hv_seed_stats = {p: dict(mean=float(np.mean(v)), std=float(np.std(v)))
+                     for p, v in hv_by_seed.items()}
+    sig = {}
+    for a_pol, b_pol in [("predictive", "reactive"), ("hybrid", "reactive"),
+                         ("hybrid", "predictive"), ("predictive", "static")]:
+        a, b = np.array(hv_by_seed[a_pol]), np.array(hv_by_seed[b_pol])
+        if len(a) >= 2 and np.any(a - b != 0):
+            t_p = float(_st.ttest_rel(a, b).pvalue)
+            try:
+                w_p = float(_st.wilcoxon(a, b).pvalue)
+            except Exception:
+                w_p = float("nan")
+        else:
+            t_p = w_p = float("nan")
+        sig[f"{a_pol}_vs_{b_pol}"] = dict(mean_diff=float(np.mean(a - b)),
+                                          ttest_p=t_p, wilcoxon_p=w_p)
 
     # ---- matched-SLO analysis: interpolate over-provisioning & cost at a
     # ---- fixed SLO target on each policy's frontier, per seed, then aggregate.
@@ -232,7 +278,7 @@ def main():
     matched = {}
     for target in SLO_TARGETS:
         per = {}
-        for pol in ["reactive", "predictive", "hybrid"]:
+        for pol in POLICIES:
             overs, costs = [], []
             for s in seeds:
                 sub = df[(df.policy == pol) & (df.seed == s)]
@@ -245,19 +291,25 @@ def main():
                 cost_std=float(np.nanstd(costs)))
         base_over = per["reactive"]["over_mean"]
         base_cost = per["reactive"]["cost_mean"]
-        for pol in ["predictive", "hybrid"]:
+        for pol in ["static", "predictive", "hybrid"]:
             per[pol]["over_reduction_pct"] = float(
                 100 * (base_over - per[pol]["over_mean"]) / base_over)
             per[pol]["cost_reduction_pct"] = float(
                 100 * (base_cost - per[pol]["cost_mean"]) / base_cost)
+        # quantile headroom vs a fixed margin at matched SLO (M2)
+        s_over = per["static"]["over_mean"]
+        if s_over == s_over and s_over > 0:
+            per["predictive"]["over_reduction_vs_static_pct"] = float(
+                100 * (s_over - per["predictive"]["over_mean"]) / s_over)
         matched[f"{target:.3f}"] = per
 
     acc_mean = {k: float(np.nanmean([a[k] for a in accs])) for k in accs[0]}
 
     summary = dict(config=CFG, source=args.source, seeds=seeds,
-                   taus=TAUS, hpa_targets=HPA_TARGETS,
+                   taus=TAUS, hpa_targets=HPA_TARGETS, margins=MARGINS,
                    slo_targets=SLO_TARGETS, matched_slo=matched,
                    forecast_accuracy=acc_mean, hypervolume=hv,
+                   hypervolume_by_seed=hv_seed_stats, significance=sig,
                    ref_point=ref)
     with open(os.path.join(args.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2)

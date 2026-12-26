@@ -171,6 +171,37 @@ def load_azure_vm(vm_cpu_readings_csv: str, resample_min: int = 5,
     return s.to_numpy().astype(float), resample_min * 60
 
 
+def load_agg_series(csv_path: str, dt_s: int = 300, metric: str = "cpu"):
+    """Load a pre-aggregated datacenter-wide utilization series.
+
+    Handles the small, ML-ready, pre-aggregated real traces published on Zenodo
+    (record 14564935, "DataCenter-Traces-Datasets"), which provide the
+    datacenter-average utilization sampled every 300 s for:
+
+    * Alibaba cluster-trace-v2018 -- ``machine_usage_days_1_to_8_grouped_300_seconds.csv``
+      (column ``cpu_util_percent``),
+    * Google 2019 Borg -- ``instance_usage_grouped_300_seconds_month.csv``,
+    * Azure VMs -- ``vm_cpu_readings_month_aggregated_cpu_mem.csv``.
+
+    Each row is one 300 s interval in time order (no explicit timestamp). We take
+    the first CPU-related numeric column as the aggregate demand series, so the
+    *same* simulator/forecaster pipeline runs on the raw public data.
+    """
+    df = pd.read_csv(csv_path)
+    cpu_cols = [c for c in df.columns if "cpu" in str(c).lower()]
+    if cpu_cols:
+        col = cpu_cols[0]
+    else:
+        num = df.select_dtypes("number").columns
+        if len(num) == 0:
+            raise ValueError("no numeric column found in %s" % csv_path)
+        col = num[0]
+    s = pd.to_numeric(df[col], errors="coerce").to_numpy()
+    s = s[np.isfinite(s)]
+    s = np.clip(s, 1e-6, None)                       # drop sentinel/negative gaps
+    return s.astype(float), dt_s
+
+
 def trace_stats(demand: np.ndarray, dt_s: int) -> dict:
     """Summary statistics used to report calibration fidelity."""
     step = int(round(1440 / (dt_s / 60)))

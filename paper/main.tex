@@ -1,8 +1,13 @@
 \documentclass[conference]{IEEEtran}
 \IEEEoverridecommandlockouts
 \usepackage{cite}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{mathtools}
+% improve PDF text-layer extraction of glyphs (searchable/copyable symbols)
+\input{glyphtounicode}
+\pdfgentounicode=1
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \usepackage{graphicx}
@@ -12,6 +17,7 @@
 \usepackage{url}
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\usepackage{stfloats}
 \begin{document}
 
 \title{SLO-Aware Predictive Autoscaling via Cluster-Trace Replay: A Quantile-Driven Pareto Analysis Against Reactive Scaling}
@@ -20,23 +26,26 @@
 \IEEEauthorblockN{Sarthak Saptarshi Bandopadhyay}
 \IEEEauthorblockA{\textit{Independent Researcher}\\
 Dallas, TX, USA \\
-sarthaksb@ieee.org}
+sarthaksb@ieee.org \\
+ORCID: 0009-0002-4140-8144}
 \and
 \IEEEauthorblockN{Akhilesh Rai}
 \IEEEauthorblockA{\textit{Independent Researcher}\\
 Pune, India \\
-akhil\_rai@outlook.com}
+akhil\_rai@outlook.com \\
+ORCID: 0009-0009-3433-4758}
 \and
 \IEEEauthorblockN{Dilip Srinivas Krovi}
 \IEEEauthorblockA{\textit{Independent Researcher}\\
 Dallas, TX, USA \\
-krovidilipsrinivas@gmail.com}
+krovidilipsrinivas@gmail.com \\
+ORCID: 0009-0008-4801-3608}
 }
 
 \maketitle
 
 \begin{abstract}
-Horizontal autoscalers such as the Kubernetes Horizontal Pod Autoscaler (HPA) react to load that has already arrived. When replica start-up latency is non-trivial, this feedback-only design lags sharp demand ramps, so operators recover their service-level objective (SLO) only by holding large static headroom, wasting capacity. We study whether coupling a workload forecaster with a scaling policy can shift the attainable trade-off between SLO violations and over-provisioning. We make two observations concrete. First, driving provisioning from a forecast's full predictive distribution exposes a single operator-facing knob---the service quantile \(\tau\)---that sweeps the entire SLO-violation/over-provisioning Pareto frontier within one unified policy, rather than a point forecast plus a fixed safety margin. Second, composing this feed-forward quantile policy with a bounded reactive residual correction (a feed-forward$+$feedback \emph{hybrid}) lowers the SLO floor that pure prediction cannot cross when bursts are unforecastable. We evaluate by replaying a diurnal cluster workload calibrated to published statistics of the Alibaba cluster-trace-v2018 trace, with an explicit replica start-up delay, and release loaders for the Alibaba, Google~2019 Borg, and Azure public traces. Across six random seeds, a gradient-boosted quantile forecaster attains a mean absolute scaled error of 0.58 with well-calibrated intervals; the quantile policy Pareto-dominates reactive HPA across the SLO-sensitive region, cutting over-provisioning by 9--23\% at matched SLO, and the hybrid restores low-SLO operation under a burst-heavy workload where pure prediction stalls and can trail reactive scaling.
+Horizontal autoscalers such as the Kubernetes Horizontal Pod Autoscaler (HPA) react to load that has already arrived. When replica start-up latency is non-trivial, this feedback-only design lags sharp demand ramps, so operators recover their service-level objective (SLO) only by holding large static headroom, wasting capacity. We study whether coupling a workload forecaster with a scaling policy can shift the attainable trade-off between SLO violations and over-provisioning. We make two observations concrete. First, driving provisioning from a forecast's full predictive distribution exposes a single operator-facing knob---the service quantile \(\tau\)---that sweeps the entire SLO-violation/over-provisioning Pareto frontier within one unified policy, rather than a point forecast plus a fixed safety margin. Second, composing this feed-forward quantile policy with a bounded reactive residual correction (a feed-forward$+$feedback \emph{hybrid}) lowers the SLO floor that pure prediction cannot cross when bursts are unforecastable. We evaluate by replaying a diurnal cluster workload calibrated to published statistics of the Alibaba cluster-trace-v2018 trace, with an explicit replica start-up delay, against three baselines---reactive HPA, a point-forecast (\(P_{50}\)) paired with a swept fixed safety margin, and the pure quantile policy. Across six random seeds, a gradient-boosted quantile forecaster attains a mean absolute scaled error of 0.58 with well-calibrated intervals. The quantile and hybrid policies significantly dominate reactive HPA on the restricted frontier hypervolume (paired \(t\)-test \(p<0.05\)), cutting over-provisioning by 9--23\% at matched SLO. Against a well-tuned point-forecast\,+\,fixed-margin baseline the quantile policy is competitive but not significantly better on aggregate; its edge (about 10\% less over-provisioning) is concentrated in the stringent SLO tail. The hybrid is the robust choice under bursts---about 11\% less over-provisioning at a 2\% SLO, where pure prediction trails reactive. The predictive advantage grows with start-up latency. We confirm the findings on the \emph{real} Alibaba cluster-trace-v2018 series, where the quantile policy cuts over-provisioning by 14--23\% versus reactive HPA and---unlike on the synthetic workload---also beats a tuned fixed margin by 11--14\%, as real traces are more heteroscedastic. Code, data, and loaders for the Alibaba, Google~2019 Borg, and Azure public traces are released.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -56,7 +65,7 @@ We then address the Achilles' heel of all feed-forward control: genuinely unfore
 \begin{itemize}
 \item A \emph{quantile-driven} predictive autoscaling policy in which one service-quantile knob \(\tau\), applied to a calibrated predictive distribution, traces the complete SLO-violation/over-provisioning Pareto frontier (Section~\ref{sec:method}).
 \item A feed-forward$+$feedback \emph{hybrid} that composes quantile pre-scaling with a bounded residual correction and lowers the attainable SLO floor under unforecastable bursts (Section~\ref{sec:method}).
-\item A reproducible cluster-trace-replay evaluation with an explicit start-up delay, reporting Pareto dominance with multi-seed error bars and a frontier-hypervolume summary, plus loaders for three public traces. The quantile policy cuts over-provisioning by 9--23\% at matched SLO versus reactive HPA, and the hybrid dominates both under bursts (Sections~\ref{sec:setup}--\ref{sec:results}).
+\item A reproducible cluster-trace-replay evaluation with an explicit start-up delay that, unlike prior point-forecast studies, compares against a tuned point-forecast\,+\,fixed-margin baseline as well as reactive HPA, reports per-seed hypervolume with paired significance tests, and sweeps the start-up latency. We find the quantile policy's gain over a fixed margin is modest on a smooth synthetic workload but clear (11--14\%) on the \emph{real} Alibaba trace, and the hybrid is the robust choice under bursts (Sections~\ref{sec:setup}--\ref{sec:results}). Loaders for three public traces are released.
 \end{itemize}
 
 \section{Background and Related Work}
@@ -78,7 +87,7 @@ We then address the Achilles' heel of all feed-forward control: genuinely unfore
 V &= \frac{1}{T}\sum_{t}\mathbf{1}\!\left[c_t\kappa < d_t\right], &\text{(SLO-violation rate)}\\
 O &= \frac{1}{\bar d}\,\frac{1}{T}\sum_{t}\max(0,\,c_t\kappa - d_t), &\text{(over-provisioning)}
 \end{align}
-where \(\bar d\) is mean demand. \(V\) is the fraction of intervals in which demand exceeds ready capacity---a saturation proxy for a latency-SLO breach---and \(O\) is mean surplus capacity as a fraction of mean load. We also report cost as mean ready replicas. A policy with knob \(\theta\) yields a point \((V(\theta),O(\theta))\); sweeping \(\theta\) traces a frontier, and we say policy \(A\) \emph{Pareto-dominates} \(B\) where \(A\)'s frontier lies below-left of \(B\)'s. We summarize a whole frontier by its dominated 2-D hypervolume toward the origin, restricted to the SLO-sensitive region \(V\le 5\%\).
+where \(\bar d\) is mean demand. \(V\) is the fraction of intervals in which demand exceeds ready capacity---a saturation proxy for a latency-SLO breach---and \(O\) is mean surplus capacity as a fraction of mean load. We also report cost as mean ready replicas. A policy with knob \(\theta\) yields a point \((V(\theta),O(\theta))\); sweeping \(\theta\) traces a frontier, and we say policy \(A\) \emph{Pareto-dominates} \(B\) where \(A\)'s frontier lies below-left of \(B\)'s. We summarize a whole frontier by its dominated 2-D hypervolume toward the origin, restricted to the SLO-sensitive region \(V\le 5\%\). The reference (worst) corner is \((V_{\text{ref}},O_{\text{ref}})\) with \(V_{\text{ref}}=5\%\) and \(O_{\text{ref}}=1.02\max_{\text{region}}O\), where the maximum is taken over all policies' operating points in the region (\(O_{\text{ref}}\approx1.32\) here); the same reference is used for every policy so hypervolumes are directly comparable.
 
 \section{Quantile-Driven Predictive Autoscaling}\label{sec:method}
 \textbf{Quantile forecaster.} We predict the demand \(\delta\) steps ahead---the load that will have arrived once replicas requested now are ready---as a predictive distribution, by fitting one gradient-boosted regressor~\cite{friedman2001greedy} per target quantile with the pinball loss~\cite{koenker1978regression}. Features are causal: recent lags, causal rolling mean/standard deviation, the same-time-yesterday value, and cyclic time-of-day and day-of-week encodings. For quantile \(\tau\) the model outputs \(\hat d_{t+\delta}^{(\tau)}\), the level the forthcoming load will not exceed with probability \(\tau\) conditional on history.
@@ -90,123 +99,168 @@ a_t^{\text{pred}} = \Big\lceil \hat d_{t+\delta}^{(\tau)} \big/ (\eta\,\kappa) \
 \end{equation}
 Because the forecast already looks \(\delta\) ahead, the decision is issued early enough for replicas to be ready on time. The service quantile \(\tau\) is the single knob: raising \(\tau\) covers more of the predictive distribution, trading capacity for fewer violations. Crucially, because \(\hat d^{(\tau)}\) is \emph{conditional}, headroom is large during volatile ramps and small during calm troughs---uncertainty-proportional headroom that a fixed margin cannot emulate.
 
-\textbf{Feed-forward$+$feedback hybrid.} Unforecastable bursts are, by definition, not in \(\hat d^{(\tau)}\), so no \(\tau\) covers them. We add a bounded correction from the recent \emph{positive} forecast residual (sustained under-prediction observed over a short window \(W\), delayed by the metric-pipeline lag):
+\textbf{Feed-forward$+$feedback hybrid.} Unforecastable bursts are, by definition, not in \(\hat d^{(\tau)}\), so no \(\tau\) covers them. We add a bounded correction from the recent \emph{positive} residual of the \emph{median} (\(P_{50}\)) forecast---sustained under-prediction of the median over a short window \(W\), delayed by the metric-pipeline lag \(\ell\) so only already-observed outcomes are used:
 \begin{equation}
 a_t^{\text{hyb}} = \Big\lceil \big(\hat d_{t+\delta}^{(\tau)} + e_t\big)\big/(\eta\,\kappa)\Big\rceil,\quad
-e_t = \max\!\Big(0,\tfrac{1}{W}\!\!\sum_{\mathclap{s=t-\ell-W}}^{t-\ell}\!\! (d_s-\hat d_s)\Big).
+e_t = \min\!\big(\bar r_t,\ e_{\max}\big),
 \label{eq:hyb}
 \end{equation}
-The correction is zero whenever the forecast is tracking, so the hybrid equals the feed-forward policy on the predictable component and only raises capacity when the service is actually being under-served---lowering the SLO floor at modest cost. Algorithm~\ref{alg:ctrl} summarizes the online loop.
+\begin{equation}
+\bar r_t = \max\!\Big(0,\ \tfrac{1}{W}\!\!\sum_{s=t-\ell-W}^{t-\ell}\!\! \big(d_s-\hat d_s^{(0.5)}\big)\Big),\quad
+e_{\max}= \beta\,\hat d_t^{(0.5)} .
+\label{eq:resid}
+\end{equation}
+The residual is measured against the median forecast \(\hat d^{(0.5)}\) (not the active \(\tau\)-quantile), and is clipped to \(e_{\max}=\beta\,\hat d_t^{(0.5)}\) (we use \(\beta=0.5\), \(W=10\)) so a prolonged regime shift cannot drive runaway over-provisioning. The correction is zero whenever the median forecast is tracking, so the hybrid equals the feed-forward policy on the predictable component and only raises capacity when the service is actually being under-served---lowering the SLO floor at bounded cost. Algorithm~\ref{alg:ctrl} summarizes the online loop.
 
 \begin{algorithm}[t]
 \caption{Quantile-driven controller (hybrid)}
 \label{alg:ctrl}
 \begin{algorithmic}[1]
-\Require quantile models \(\{f^{(\tau)}\}\), quantile \(\tau\), target \(\eta\), lead \(\delta\), window \(W\), lag \(\ell\)
+\Require models \(\{f^{(\tau)}\}\), quantile \(\tau\), target \(\eta\), lead \(\delta\), window \(W\), lag \(\ell\), clip \(\beta\)
 \For{each control interval \(t\)}
   \State \(x_t \gets\) causal features from \(d_{\le t}\)
-  \State \(\hat d_{t+\delta}^{(\tau)} \gets f^{(\tau)}(x_t)\) \Comment{predictive quantile}
-  \State \(e_t \gets \max(0,\ \text{mean pos.\ resid.\ over } [t{-}\ell{-}W,\,t{-}\ell])\)
+  \State \(\hat d_{t+\delta}^{(\tau)} \gets f^{(\tau)}(x_t)\);\ \ \(\hat d_{t+\delta}^{(0.5)} \gets f^{(0.5)}(x_t)\)
+  \State \(\bar r_t \gets \max(0,\ \text{mean } (d_s-\hat d_s^{(0.5)}) \text{ over } [t{-}\ell{-}W,\,t{-}\ell])\)
+  \State \(e_t \gets \min(\bar r_t,\ \beta\,\hat d_t^{(0.5)})\) \Comment{bounded residual}
   \State \(a_t \gets \lceil (\hat d_{t+\delta}^{(\tau)} + e_t)/(\eta\kappa)\rceil\)
   \State issue \(a_t\); capacity becomes ready after \(\delta\); hold scale-down for \(w\)
 \EndFor
 \end{algorithmic}
 \end{algorithm}
 
-\textbf{Reactive baseline.} The HPA baseline sets \(a_t^{\text{hpa}}=\lceil d_{t-\ell}/(\eta_{\text{hpa}}\kappa)\rceil\) from the metric observed \(\ell\) intervals ago, with the same start-up and stabilization dynamics. Its knob is the target \(\eta_{\text{hpa}}\): lowering it buys static headroom, the only lever a reactive controller has against ramp lag.
+\textbf{Baselines.} The \emph{reactive HPA} baseline sets \(a_t^{\text{hpa}}=\lceil d_{t-\ell}/(\eta_{\text{hpa}}\kappa)\rceil\) from the metric observed \(\ell\) intervals ago, with the same start-up and stabilization dynamics; its knob is the target \(\eta_{\text{hpa}}\). To isolate the specific value of \emph{uncertainty-proportional} quantile headroom, we also compare against a \emph{point-forecast\,+\,fixed-margin} baseline that pre-scales on the same median forecast but inflates it by a swept constant margin \(m\): \(a_t^{\text{static}}=\lceil \hat d_{t+\delta}^{(0.5)}(1+m)/(\eta\kappa)\rceil\). This is the classic predictive-autoscaling recipe~\cite{roy2011efficient,gandhi2012autoscale}; sweeping \(m\) traces its frontier, and the gap to the quantile policy reveals whether sizing headroom from \emph{local} forecast uncertainty beats a single workload-wide margin.
 
 \section{Experimental Setup}\label{sec:setup}
-\textbf{Workload.} We replay a 14-day, 1-minute aggregate-demand series. To run end-to-end without a multi-gigabyte download, the primary series is produced by a generator calibrated to published statistics of the Alibaba cluster-trace-v2018 trace~\cite{guo2019alibaba,alibabatrace2018}: a dominant 24\,h cycle with a peak-to-trough ratio near 2.5--3\(\times\), a mild weekday/weekend modulation, AR(1) auto-correlated micro-noise, recurring \emph{scheduled} surges (steep business-hours/batch ramps---the stress case for boot-latency-bound scaling), and sparse heavy-tailed \emph{unscheduled} bursts. We study two regimes: \textbf{Moderate} (few, small bursts) and \textbf{Bursty} (frequent, large bursts). The released artifact additionally provides loaders that reduce the raw Alibaba, Google~2019 Borg, and Azure traces to the same series, so every result is reproducible on real data.
+\textbf{Workload.} We replay a 14-day, 1-minute aggregate-demand series. To run end-to-end without a multi-gigabyte download, the primary series is produced by a generator calibrated to published statistics of the Alibaba cluster-trace-v2018 trace~\cite{guo2019alibaba,alibabatrace2018}: a dominant 24\,h cycle with a peak-to-trough ratio near 2.5--3\(\times\), a mild weekday/weekend modulation, AR(1) auto-correlated micro-noise, recurring \emph{scheduled} surges (steep business-hours/batch ramps---the stress case for boot-latency-bound scaling), and sparse heavy-tailed \emph{unscheduled} bursts. We study two regimes: \textbf{Moderate} (few, small bursts) and \textbf{Bursty} (frequent, large bursts). The released artifact additionally provides loaders that reduce the raw Alibaba, Google~2019 Borg, and Azure traces to the same series, so every result is reproducible on real data.\footnote{Artifact (code, data, and figures): \url{https://github.com/sarthaksaptarshi/slo-aware-predictive-autoscaling}, archived at \url{https://doi.org/10.5281/zenodo.25640122}.}
 
-\textbf{Protocol.} The forecaster is trained on the first 64\% of the horizon and evaluated on the held-out remainder. We sweep the service quantile \(\tau\in[0.5,0.99]\) for the predictive and hybrid policies and the target \(\eta_{\text{hpa}}\in[0.45,0.95]\) for reactive HPA, each tracing a frontier. We use a start-up latency \(\delta=10\) intervals (forecast lead), stabilization \(w=5\), metric lag \(\ell=1\), predictive target \(\eta=0.9\), and \(\kappa=1\). Each configuration is repeated over 6 random workload seeds; we report means and standard deviations.
+\textbf{Protocol.} The forecaster is trained on the first 64\% of the horizon and evaluated on the held-out remainder. We sweep the service quantile \(\tau\in[0.5,0.99]\) (predictive, hybrid), the fixed margin \(m\in[0,1.1]\) (static), and the target \(\eta_{\text{hpa}}\in[0.45,0.95]\) (reactive), each tracing a frontier. Default operating point: start-up latency \(\delta=10\) intervals (forecast lead), stabilization \(w=5\), metric lag \(\ell=1\), predictive target \(\eta=0.9\), clip \(\beta=0.5\), window \(W=10\), \(\kappa=1\). Each configuration is repeated over 6 random workload seeds; we report mean\,\(\pm\) s.d., and assess frontier differences with a paired \(t\)-test on per-seed hypervolume. We additionally sweep \(\delta\in\{2,5,10,20\}\) to test sensitivity to start-up latency.
 
-\textbf{Implementation.} The forecaster uses scikit-learn gradient boosting (160 trees, depth 3) with one model per quantile. The replay simulator and metrics are pure Python/NumPy. Forecast quality is reported with mean absolute scaled error (MASE), symmetric MAPE, pinball loss, and the empirical coverage of the nominal 90\% quantile.
+\textbf{Implementation.} The forecaster uses scikit-learn gradient boosting (160 trees, depth 3) with one model per quantile; the artifact also includes a faster single-model XGBoost backend used for the \(\delta\)-sweep. The replay simulator and metrics are pure Python/NumPy. Forecast quality is reported with mean absolute scaled error (MASE), symmetric MAPE, pinball loss (also normalized by mean demand so it is scale-free), and the empirical coverage of the nominal 90\% quantile.
 
 \section{Results}\label{sec:results}
 \textbf{Forecast accuracy.} Table~\ref{tab:fc} shows the gradient-boosted quantile forecaster is accurate and well calibrated: MASE well below 1 means it clearly beats a seasonal-naive predictor at the \(\delta\)-step horizon, and the nominal 90\% quantile covers close to 90\% of outcomes, confirming the quantiles are usable as provisioning targets. Fig.~\ref{fig:forecast} illustrates the forecast tracking a scheduled surge, with the P50--P90 band widening around the volatile ramp.
 
-\begin{table}[t]
-\caption{Forecast accuracy on held-out data (mean over seeds).}
-\label{tab:fc}
-\centering
-\begin{tabular}{lcccc}
-\toprule
-MASE & sMAPE & Pinball (P50) & Pinball (P90) & 90\% coverage \\
-\midrule
-0.58 & 0.12 & 3.50 & 1.94 & 0.89 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\textbf{Pareto frontier (Moderate).} Fig.~\ref{fig:pareto} plots the SLO-violation/over-provisioning frontier for each policy. The predictive and hybrid frontiers lie below-left of reactive HPA throughout the SLO-sensitive region: for the same SLO, prediction needs materially less headroom. Table~\ref{tab:matched} quantifies this at matched SLO targets. At a 0.5\% violation rate the quantile policy cuts over-provisioning by about 23\% and mean replicas by about 10\%; the advantage is 9--14\% through the 1--2\% SLO band and narrows as the target loosens (where reactive's aggressive under-provisioning is itself cheap). The restricted frontier hypervolume (Table~\ref{tab:hv}) confirms dominance as a single scalar.
-
-\textbf{Why prediction wins.} Fig.~\ref{fig:ts} zooms into a scheduled surge. Reactive capacity (dashed) tracks demand with a \(\delta\)-interval lag, producing a shaded deficit on the rising edge that it can only avoid by carrying more baseline headroom. The hybrid (dash-dot) is already at the required level when the ramp arrives because it scaled on the forecast \(\delta\) intervals earlier.
-
-\textbf{Hybrid under bursts.} On the Moderate workload the hybrid tracks the predictive policy closely (bursts are rare). The Bursty regime separates them. Because the surges are absent from the predictive distribution, neither feed-forward variant reaches a 0.5\% SLO, and pure prediction trails reactive HPA across the 1--2\% band (negative reductions). The hybrid's bounded residual correction restores the advantage: it retains frontier dominance by hypervolume (Table~\ref{tab:hv}, Fig.~\ref{fig:bursty}) and cuts over-provisioning by about 13\% at a 2\% SLO, exactly where pure prediction does not. This is the intended division of labor: feed-forward quantiles handle the predictable structure efficiently; bounded feedback insures against the unpredictable.
-
-\begin{table}[t]
-\caption{Over-provisioning / cost reduction vs.\ reactive HPA at matched SLO (Moderate; mean \(\pm\) s.d.\ over seeds).}
-\label{tab:matched}
-\centering
-\begin{tabular}{lcccc}
-\toprule
-SLO target & \multicolumn{2}{c}{Over-prov.\ reduction} & \multicolumn{2}{c}{Cost reduction}\\
- & Predictive & Hybrid & Predictive & Hybrid \\
-\midrule
-0.5\% & $+$22.7\% & $+$18.3\% & $+$9.5\% & $+$7.7\% \\
-1.0\% & $+$9.5\%  & $+$14.2\% & $+$3.2\% & $+$4.7\% \\
-2.0\% & $+$11.2\% & $+$12.8\% & $+$3.1\% & $+$3.5\% \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{table}[t]
-\caption{Frontier hypervolume (higher is better) in the SLO-sensitive region \(V\le5\%\).}
-\label{tab:hv}
-\centering
-\begin{tabular}{lccc}
-\toprule
-Workload & Reactive & Predictive & Hybrid \\
-\midrule
-Moderate & 0.0417 & 0.0453 & \textbf{0.0460} \\
-Bursty   & 0.0370 & 0.0386 & \textbf{0.0399} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{fig_pareto}
-\caption{SLO-violation vs.\ over-provisioning frontier (Moderate workload). Lower-left is better; error bars show the s.d.\ of the violation rate across seeds. The predictive and hybrid frontiers dominate reactive HPA across the SLO-sensitive region.}
-\label{fig:pareto}
-\end{figure}
-
-\begin{figure}[t]
+\begin{figure}[tb]
 \centering
 \includegraphics[width=\columnwidth]{fig_forecast}
 \caption{Quantile forecast tracking the held-out workload around a scheduled surge. The shaded band is the P50--P90 predictive interval; it widens where load is volatile, giving uncertainty-proportional headroom.}
 \label{fig:forecast}
 \end{figure}
 
-\begin{figure}[t]
+\begin{table}[t]
+\caption{Forecast accuracy on held-out data (mean over seeds).}
+\label{tab:fc}
+\centering
+\begin{tabular}{lccccc}
+\toprule
+MASE & sMAPE & nPinball & nPinball & 90\% & mean \\
+ & & (P50) & (P90) & cov. & demand \\
+\midrule
+0.58 & 0.12 & 0.061 & 0.034 & 0.89 & 57.3 \\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+{\footnotesize nPinball = pinball loss normalized by mean demand (scale-free).}
+\end{table}
+
+\textbf{Dominance over reactive HPA.} Fig.~\ref{fig:pareto} plots the frontier for every policy on the Moderate workload. The predictive, hybrid, and static-margin frontiers all lie below-left of reactive HPA across the SLO-sensitive region: for the same SLO they need materially less headroom. This is statistically robust---the predictive and hybrid policies both dominate reactive on per-seed frontier hypervolume (Table~\ref{tab:hv}; paired \(t\)-test \(p=0.001\) and \(0.002\) on Moderate, \(p=0.022\) and \(0.005\) on Bursty). Table~\ref{tab:matched} quantifies the gap at matched SLO: at a 0.5\% violation rate the quantile policy uses \(52.8\%\) over-provisioning versus \(68.4\%\) for reactive (a \(23\%\) reduction, \(\sim\)10\% fewer replicas); the margin is \(9\)--\(14\%\) through the 1--2\% band and narrows as the SLO loosens (where reactive's aggressive under-provisioning is itself cheap).
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\columnwidth]{fig_pareto}
+\caption{SLO-violation vs.\ over-provisioning frontier (Moderate). Lower-left is better; error bars show the s.d.\ of the violation rate across seeds. Predictive, hybrid, and the P50+fixed-margin baseline all dominate reactive HPA; the quantile policies separate from the fixed margin only in the stringent (left) tail.}
+\label{fig:pareto}
+\end{figure}
+
+\textbf{Quantile headroom vs.\ a fixed margin.} The point-forecast\,+\,fixed-margin baseline (static) is a strong competitor: on Moderate its hypervolume is statistically indistinguishable from the quantile policy (\(0.0482\) vs.\ \(0.0487\), \(p=0.37\)). Its largest gap is in the \emph{stringent SLO tail}: at a 0.5\% violation rate it uses a consistent \(\sim\)10\% less over-provisioning (\(52.8\%\) vs.\ \(58.8\%\)), because covering the heavy upper tail of demand needs the forecast's own high quantile rather than a symmetric inflation of the median. With six seeds, however, even this tail difference is within variance (paired \(t\)-test \(p=0.75\), Table~\ref{tab:matched}). The honest reading is that a tuned fixed margin is a strong baseline the quantile does not significantly beat on aggregate; the quantile's value is instead \emph{operational}---a single knob that targets an SLO directly and reaches stringent operating points a symmetric median-inflation sizes poorly---rather than a large capacity win.
+
+\textbf{Why prediction wins.} Fig.~\ref{fig:ts} zooms into a scheduled surge. Reactive capacity (dashed) tracks demand with a \(\delta\)-interval lag, producing a shaded deficit on the rising edge that it can only avoid by carrying more baseline headroom. The hybrid (dash-dot) is already at the required level when the ramp arrives because it scaled on the forecast \(\delta\) intervals earlier.
+
+\begin{figure}[tb]
 \centering
 \includegraphics[width=\columnwidth]{fig_timeseries}
 \caption{Zoom on a scheduled surge. Reactive capacity lags demand by the start-up latency \(\delta\) (shaded deficit); the hybrid pre-scales on the forecast and is ready when the ramp arrives.}
 \label{fig:ts}
 \end{figure}
 
-\begin{figure}[t]
+\textbf{Hybrid under bursts.} On Moderate the hybrid tracks the predictive policy closely (bursts are rare). The Bursty regime separates them (Table~\ref{tab:hv}). Because the surges are absent from the predictive distribution, pure prediction \emph{trails} reactive at a 2\% SLO (\(47.6\%\) vs.\ \(46.4\%\) over-provisioning) and both feed-forward variants miss a 0.5\% SLO entirely. The hybrid's bounded residual correction restores the advantage: at a 2\% SLO it uses \(41.4\%\) over-provisioning---about \(11\%\) below reactive and below the static margin (\(43.0\%\))---and it has the highest hypervolume of any policy on Bursty (\(0.0418\)).
+
+\textbf{Start-up-latency sensitivity.} The headline gain depends on the start-up latency \(\delta\). Table~\ref{tab:delta} sweeps \(\delta\in\{2,5,10,20\}\): the predictive over-provisioning reduction at a 2\% SLO grows from \(5.9\%\) at \(\delta=2\) to \(13.9\%\) at \(\delta=10\)---prediction matters more when replicas are slower to boot---then falls to \(5.4\%\) at \(\delta=20\), because forecasting \(20\) steps ahead is itself less accurate---so the benefit is largest in the realistic regime of minute-scale cold starts. Robustness to the target utilization is similar: lowering \(\eta\) from \(0.9\) to \(0.75\) raises every policy's absolute headroom but preserves the operating-point ordering---at a 2\% SLO the predictive policy uses \(14.3\%\) less over-provisioning than reactive HPA at \(\eta=0.9\) and \(11.8\%\) less at \(\eta=0.75\), with the forecast-driven policies clustered together inside reactive's frontier.
+
+\textbf{Validation on the real Alibaba trace.} We ran the identical pipeline on the public Alibaba cluster-trace-v2018 datacenter-average CPU-utilization series (8 days at 300\,s resolution, obtained pre-aggregated from the original \texttt{machine\_usage} files~\cite{dctraces2024,guo2019alibaba}). The forecaster stays accurate and calibrated on real telemetry (MASE \(0.68\), sMAPE \(0.12\), 90\% coverage \(0.86\)). The ordering not only holds but \emph{strengthens} (Fig.~\ref{fig:real}): by restricted hypervolume, predictive (\(0.055\)) and hybrid (\(0.054\)) lead static (\(0.053\)) and reactive (\(0.051\)). At matched SLO the quantile policy cuts over-provisioning versus reactive by \(23.5\%\), \(20.5\%\), and \(13.7\%\) at \(0.5\%\), \(1\%\), and \(2\%\) violation rates. Most notably, on this real workload the quantile policy also beats the P50+fixed-margin baseline by \(11\)--\(14\%\) at the \(1\)--\(2\%\) operating points---versus a tie on the smoother synthetic workload---consistent with real traces carrying more \emph{heteroscedastic} forecast uncertainty, precisely the regime in which uncertainty-proportional quantile headroom pays off.
+
+\begin{figure}[tb]
 \centering
-\includegraphics[width=\columnwidth]{fig_pareto_bursty}
-\caption{Frontier on the Bursty workload. Pure prediction cannot reach the lowest SLO targets and crosses reactive HPA at loose targets, whereas the hybrid keeps frontier dominance in the SLO-sensitive region.}
-\label{fig:bursty}
+\includegraphics[width=\columnwidth]{fig_real}
+\caption{Frontier on the \emph{real} Alibaba cluster-trace-v2018 datacenter CPU series. Predictive and hybrid dominate both reactive HPA and the P50+fixed-margin baseline across the SLO-sensitive region---the quantile advantage over the fixed margin is clearer here than on the smoother synthetic workload.}
+\label{fig:real}
 \end{figure}
 
+\begin{table}[t]
+\caption{Over-provisioning (\% of mean load) at matched SLO on Moderate, mean\,\(\pm\) s.d.\ over 6 seeds. Lower is better.}
+\label{tab:matched}
+\centering
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+SLO & Reactive & P50+margin & Predictive & Hybrid \\
+\midrule
+0.5\% & $68.4\pm7.2$ & $58.8\pm6.3$ & $\mathbf{52.8\pm6.8}$ & $56.2\pm7.7$ \\
+1.0\% & $49.9\pm3.0$ & $44.8\pm3.1$ & $45.2\pm4.3$ & $\mathbf{43.5\pm3.1}$ \\
+2.0\% & $39.0\pm2.0$ & $35.1\pm1.5$ & $\mathbf{34.5\pm1.9}$ & $34.7\pm1.7$ \\
+\bottomrule
+\end{tabular}
+
+\vspace{1pt}
+{\footnotesize Paired \(t\)-test, predictive vs.\ reactive\,/\,vs.\ P50+margin: \(p=0.02/0.75\) (0.5\%), \(0.01/0.83\) (1\%), \(0.01/0.61\) (2\%). The quantile policy beats reactive at every point (\(p<0.05\)) but is not significantly different from a tuned fixed margin.}
+\end{table}
+
+\begin{table}[t]
+\caption{Per-seed frontier hypervolume (\(V\le5\%\), higher is better), mean\,\(\pm\) s.d.; \(p\) is a paired \(t\)-test vs.\ reactive HPA.}
+\label{tab:hv}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lcccc}
+\toprule
+Workload & Reactive & P50+margin & Predictive & Hybrid \\
+\midrule
+Moderate & $0.0456$ & $0.0482$ & $0.0487$ & $\mathbf{0.0485}$ \\
+         & $\pm.0015$ & $\pm.0009$ & $\pm.0008$ & $\pm.0006$ \\
+Bursty   & $0.0392$ & $0.0413$ & $0.0412$ & $\mathbf{0.0418}$ \\
+         & $\pm.0014$ & $\pm.0020$ & $\pm.0019$ & $\pm.0012$ \\
+\midrule
+\(p\) vs.\ react. & --- & --- & \(0.001/.022\) & \(0.002/.005\) \\
+\bottomrule
+\end{tabular}
+
+\vspace{1pt}
+{\footnotesize \(p\) shown as Moderate/Bursty. Predictive vs.\ P50+margin is not significant (\(p=0.37/0.77\)).}
+\end{table}
+
+\begin{table}[t]
+\caption{Start-up-latency sensitivity: predictive over-provisioning reduction vs.\ reactive at a 2\% SLO (Moderate, mean\,\(\pm\) s.d., 3 seeds).}
+\label{tab:delta}
+\centering
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Start-up \(\delta\) (intervals) & 2 & 5 & 10 & 20 \\
+\midrule
+Over-prov.\ reduction & $+5.9\%$ & $+9.8\%$ & $\mathbf{+13.9\%}$ & $+5.4\%$ \\
+ & $\pm1.0$ & $\pm1.1$ & $\pm1.7$ & $\pm4.9$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \section{Discussion and Limitations}
-The results support a pragmatic reading: prediction is worthwhile chiefly because it removes the start-up-latency lag on the \emph{predictable} part of the workload, so its benefit grows with start-up latency and ramp steepness and shrinks when load is nearly flat. The quantile formulation matters because it lets one policy be tuned to any SLO target and sizes headroom from local uncertainty. Our evaluation uses an aggregate single-service demand model and a saturation-based SLO proxy rather than a queueing or closed-loop latency model; replica capacity is homogeneous; and the primary workload, while calibrated to and reproducible against public traces, is semi-synthetic---the released loaders let the same pipeline run on the raw Alibaba, Google, and Azure data. Extending the hybrid's correction to an anticipatory burst detector, and validating on multi-service latency SLOs, are natural next steps.
+The results support a pragmatic reading. Prediction is worthwhile chiefly because it removes the start-up-latency lag on the \emph{predictable} part of the workload, so its benefit grows with start-up latency (Table~\ref{tab:delta}) and ramp steepness and shrinks when load is flat. Against a tuned fixed margin, the quantile's extra value is specific rather than universal: it is the ability to reach low-violation operating points by covering the forecast's own upper tail, plus a single principled knob---in the mid-range a fixed margin is competitive. The hybrid is what makes the approach robust once genuinely unforecastable bursts appear.
+
+Several limitations remain. The SLO is a saturation proxy \(V=\frac1T\sum_t\mathbf 1[c_t\kappa<d_t]\) that omits queueing and tail-latency amplification near \(\eta=0.9\); a latency-aware objective is important future work. The model is a single aggregate service with homogeneous replicas, omitting microservice fan-out. We validate on the real Alibaba datacenter-aggregate series; per-machine replay and the full Google and Azure traces (via the released loaders) are natural extensions.
 
 \section{Conclusion}
-We framed SLO-aware predictive autoscaling as a Pareto-frontier question and showed that driving provisioning from a forecast's predictive distribution turns the service quantile \(\tau\) into a single knob that sweeps the whole SLO/cost trade-off and Pareto-dominates reactive HPA on replayed cluster workloads, cutting over-provisioning by 9--23\% at matched SLO. A bounded feed-forward$+$feedback hybrid preserves this gain while restoring low-SLO operation under unforecastable bursts. The evaluation harness, with loaders for three public traces, is released to support reproduction on raw data.
+We framed SLO-aware predictive autoscaling as a Pareto-frontier question. Driving provisioning from a forecast's predictive distribution turns the service quantile \(\tau\) into a single knob that sweeps the whole SLO/cost trade-off and significantly dominates reactive HPA on replayed cluster workloads (\(p<0.05\)), cutting over-provisioning by 9--23\% at matched SLO. Compared against a tuned point-forecast\,+\,fixed-margin baseline, the quantile's advantage is modest on a smooth synthetic workload but clear on the real Alibaba cluster-trace-v2018 (11--14\% less over-provisioning at matched SLO), where heteroscedastic uncertainty rewards uncertainty-proportional headroom; a bounded feed-forward$+$feedback hybrid is the robust choice under unforecastable bursts. The evaluation harness, with loaders for three public traces, is released to support reproduction on raw data (DOI: 10.5281/zenodo.25640122).
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}

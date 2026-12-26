@@ -5,3 +5,4 @@ matplotlib>=3.6
 statsmodels>=0.13
 # optional: faster, GPU-capable forecaster backend (--forecaster xgb)
 xgboost>=2.0
+scipy>=1.9
