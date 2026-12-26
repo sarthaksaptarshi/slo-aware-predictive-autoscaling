@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# LaTeX build artifacts
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.toc
+paper/*.synctex.gz
+
+# Large raw traces (download locally; not committed)
+*.tar.gz
+*.csv.gz
+machine_usage*.csv
+instance_usage*.csv
+vm_cpu_readings*.csv
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Extra run outputs (keep results/ and results_bursty/; ignore others)
+results_ali/
+results_g/
+results_az/
+figs_ali/
+figs_g/
+figs_az/
